@@ -1,6 +1,6 @@
 # <img src="logo.png" width="36" height="36" align="top" alt="agymod logo" /> agymod
 
-> Multi-account Antigravity CLI manager with automatic quota rotation
+> Antigravity CLI (agy) Multi account manager with account auto-switches when quota is reached.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Bash](https://img.shields.io/badge/Shell_Script-121011?logo=gnu-bash&logoColor=white)](https://www.gnu.org/software/bash/)
@@ -391,5 +391,5 @@ Contributions are welcome! Fork the repo, create a feature branch, test thorough
 
 **Made with ❤️ for builders who refuse to stop**
 
-[![Star on GitHub](https://img.shields.io/github/stars/zahidoverflow/agymod?style=social)](https://github.com/zahidoverflow/agymod)
+[![Star on GitHub](https://img.shields.io/github/stars/zahidoverflow/agymod?style=social&cacheSeconds=3600)](https://github.com/zahidoverflow/agymod)
 [![Follow on GitHub](https://img.shields.io/github/followers/zahidoverflow?style=social)](https://github.com/zahidoverflow)

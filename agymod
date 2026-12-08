@@ -751,7 +751,7 @@ interactive_account_selector() {
     local refresh_menu=0
     while true; do
       if [ "$total" -gt 0 ]; then
-        read_selector_input "Select account index 1-$total [Current $((current + 1))]: " choice
+        read_selector_input "Select account index 1-$total or press enter for [$((current + 1))]: " choice
       else
         read_selector_input "Ctrl+A to add new account: " choice
       fi
