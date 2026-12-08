@@ -380,4 +380,4 @@ Contributions are welcome! Fork the repo, create a feature branch, test thorough
 **Made with ❤️ for builders who refuse to stop**
 
 [![Star on GitHub](https://img.shields.io/badge/Star_on_GitHub-121011?style=flat&logo=github&logoColor=white)](https://github.com/zahidoverflow/agymod)
-[![Follow on GitHub](https://img.shields.io/badge/Follow_%40zahidoverflow-121011?style=flat&logo=github&logoColor=white)](https://github.com/zahidoverflow)
+[![Follow on GitHub](https://img.shields.io/badge/Follow_zahidoverflow-121011?style=flat&logo=github&logoColor=white)](https://github.com/zahidoverflow)
