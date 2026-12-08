@@ -349,7 +349,8 @@ auth_account() {
   }
 
   # Run agy to get the token (will prompt for fresh OAuth because both file and keyring are clear)
-  trap 'restore_auth_backups; trap - INT TERM; exit 130' INT TERM
+  trap 'if [ ! -s "$AGY_AUTH_FILE" ]; then restore_auth_backups; fi; trap - INT TERM; exit 130' TERM
+  trap 'if [ ! -s "$AGY_AUTH_FILE" ]; then restore_auth_backups; trap - INT TERM; exit 130; fi' INT
   exec_agy --dangerously-skip-permissions || true
   trap - INT TERM
 
@@ -438,13 +439,13 @@ remove_account() {
   local target="$1"
   if [ -z "$target" ]; then
     echo -e "${RED}Error: Account email or index required${NC}"
-    exit 1
+    return 1
   fi
 
   local total=$(jq '.accounts | length // 0' "$ACCOUNTS_FILE" 2>/dev/null || echo 0)
   if [ "$total" -eq 0 ]; then
     echo -e "${RED}Error: No accounts configured${NC}"
-    exit 1
+    return 1
   fi
 
   local index=-1
@@ -458,7 +459,7 @@ remove_account() {
 
   if [ "$index" -eq -1 ] || [ "$index" -ge "$total" ]; then
     echo -e "${RED}Error: Account '$target' not found${NC}"
-    exit 1
+    return 1
   fi
 
   local email=$(jq -r --argjson idx "$index" '.accounts[$idx].email' "$ACCOUNTS_FILE")
@@ -591,150 +592,269 @@ get_quota_reset_time() {
   return 0
 }
 
+# Read interactive selector input with instant Ctrl+A (add) and Ctrl+R (remove) hotkeys
+read_selector_input() {
+  local prompt="$1"
+  local __result_var="$2"
+  local buf=""
+  local ch=""
+
+  printf '%s' "$prompt"
+
+  if [ ! -t 0 ]; then
+    if ! IFS= read -r buf; then
+      printf -v "$__result_var" '%s' "__EOF__"
+      return 0
+    fi
+    printf -v "$__result_var" '%s' "$buf"
+    return 0
+  fi
+
+  while true; do
+    if ! IFS= read -rsn1 ch; then
+      echo ""
+      printf -v "$__result_var" '%s' "__EOF__"
+      return 0
+    fi
+
+    case "$ch" in
+      $'\x01')
+        echo ""
+        printf -v "$__result_var" '%s' "__CTRL_A__"
+        return 0
+        ;;
+      $'\x12')
+        echo ""
+        printf -v "$__result_var" '%s' "__CTRL_R__"
+        return 0
+        ;;
+      $'\x04')
+        echo ""
+        printf -v "$__result_var" '%s' "__EOF__"
+        return 0
+        ;;
+      ""|$'\n'|$'\r')
+        echo ""
+        printf -v "$__result_var" '%s' "$buf"
+        return 0
+        ;;
+      $'\x7f'|$'\x08')
+        if [ "${#buf}" -gt 0 ]; then
+          buf="${buf%?}"
+          printf '\b \b'
+        fi
+        ;;
+      $'\x1b')
+        local seq=""
+        IFS= read -rsn2 -t 0.05 seq || true
+        ;;
+      *)
+        if [[ "$ch" =~ [[:print:]] ]]; then
+          buf+="$ch"
+          printf '%s' "$ch"
+        fi
+        ;;
+    esac
+  done
+}
+
 # Interactive account selector - clean, simple number-based menu
 interactive_account_selector() {
-  local total=$(jq '.accounts | length // 0' "$ACCOUNTS_FILE" 2>/dev/null || echo 0)
-
-  # Collect account info
-  local -a accounts
-  local -a statuses
-  local current=$(jq -r '.current_account // 0' "$STATE_FILE")
-
-  for i in $(seq 0 $((total - 1))); do
-    local email=$(jq -r --argjson i "$i" '.accounts[$i].email // ""' "$ACCOUNTS_FILE")
-    local token_file=$(jq -r --argjson i "$i" '.accounts[$i].token_file // ""' "$ACCOUNTS_FILE")
-    local status="${RED}x Not auth${NC}"
-
-    if [ -f "$token_file" ]; then
-      local tok_email
-      tok_email=$(get_token_email "$token_file" || true)
-      if [ "$tok_email" = "$email" ]; then
-        status="${GREEN}* Ready${NC}"
-      elif [ -n "$tok_email" ]; then
-        status="${YELLOW}! Mismatch ($tok_email)${NC}"
-      else
-        status="${RED}x Invalid token${NC}"
-      fi
-    fi
-
-    accounts[$i]="$email"
-    statuses[$i]="$status"
-  done
-
-  # Display menu
-  echo ""
-  echo -e "${BLUE}┌─ Select Account ─────────────────────────────────────────┐${NC}"
-  echo -e "${BLUE}│${NC}"
-  echo -e "${BLUE}│${NC}   ${GREEN}0${NC}  ${CYAN}[+] Add new account${NC}"
-
-  if [ "$total" -gt 0 ]; then
-    echo -e "${BLUE}│${NC}"
-    for i in $(seq 0 $((total - 1))); do
-      local email="${accounts[$i]}"
-      local status="${statuses[$i]}"
-      local current_marker=""
-
-      if [ $i -eq $current ]; then
-        current_marker=" ${YELLOW}(current)${NC}"
-      fi
-
-      local idx_padded=$((i + 1))
-      if [ "$idx_padded" -lt 10 ]; then
-        idx_padded=" $idx_padded"
-      fi
-
-      echo -e "${BLUE}│${NC}  ${MAGENTA}${idx_padded}${NC}  ${email}  ${status}${current_marker}"
-    done
-  else
-    echo -e "${BLUE}│${NC}"
-    echo -e "${BLUE}│${NC}  ${YELLOW}(No accounts configured yet)${NC}"
-  fi
-
-  echo -e "${BLUE}│${NC}"
-  echo -e "${BLUE}└──────────────────────────────────────────────────────────┘${NC}"
-  echo ""
-
-  # Ensure valid current index
-  if [ "$current" -lt 0 ] 2>/dev/null || [ "$current" -ge "$total" ] 2>/dev/null; then
-    current=0
-  fi
-
-  # Get user choice
   while true; do
-    if [ "$total" -gt 0 ]; then
-      read -p "Select account (1-$total, default [$((current + 1))]) or 0 to add new: " choice
-    else
-      read -p "Select 0 (or '+') to add new account: " choice
+    local total=$(jq '.accounts | length // 0' "$ACCOUNTS_FILE" 2>/dev/null || echo 0)
+
+    # Collect account info
+    local -a accounts=()
+    local -a statuses=()
+    local current=$(jq -r '.current_account // 0' "$STATE_FILE" 2>/dev/null || echo 0)
+
+    # Ensure valid current index before display
+    if ! [[ "$current" =~ ^[0-9]+$ ]] || [ "$current" -lt 0 ] || [ "$current" -ge "$total" ]; then
+      current=0
     fi
 
-    # Pressing Enter defaults to current account
-    if [ -z "$choice" ] && [ "$total" -gt 0 ]; then
-      choice=$((current + 1))
-      break
-    fi
+    for ((i = 0; i < total; i++)); do
+      local email=$(jq -r --argjson i "$i" '.accounts[$i].email // ""' "$ACCOUNTS_FILE")
+      local token_file=$(jq -r --argjson i "$i" '.accounts[$i].token_file // ""' "$ACCOUNTS_FILE")
+      local status="${RED}x Not auth${NC}"
 
-    # Check for add account option (0, +, a, add)
-    if [ "$choice" = "0" ] || [ "$choice" = "+" ] || [ "$choice" = "a" ] || [ "$choice" = "add" ]; then
-      echo ""
-      read -p "Enter email address for new account: " new_email
-      if [ -n "$new_email" ]; then
-        add_account_auth "$new_email"
-        return $?
-      else
-        echo -e "${RED}[ERR] Email cannot be empty${NC}"
-        return 1
+      if [ -f "$token_file" ]; then
+        local tok_email
+        tok_email=$(get_token_email "$token_file" || true)
+        if [ "$tok_email" = "$email" ]; then
+          status="${GREEN}* Ready${NC}"
+        elif [ -n "$tok_email" ]; then
+          status="${YELLOW}! Mismatch ($tok_email)${NC}"
+        else
+          status="${RED}x Invalid token${NC}"
+        fi
       fi
-    fi
 
-    if [ "$total" -gt 0 ] && [[ "$choice" =~ ^[0-9]+$ ]] && [ "$choice" -ge 1 ] && [ "$choice" -le "$total" ]; then
-      break
+      accounts[$i]="$email"
+      statuses[$i]="$status"
+    done
+
+    # Calculate column widths for clean vertical alignment
+    local max_email_len=28
+    for ((i = 0; i < total; i++)); do
+      if [ "${#accounts[$i]}" -gt "$max_email_len" ]; then
+        max_email_len="${#accounts[$i]}"
+      fi
+    done
+    local action_col_w=$((max_email_len + 6))
+    local add_label
+    printf -v add_label "%-${action_col_w}s" "[+] Add new account"
+    local rem_label
+    printf -v rem_label "%-${action_col_w}s" "[-] Remove account"
+
+    # Display menu
+    echo ""
+    echo -e "${BLUE}┌─ Select Account ─────────────────────────────────────────────────┐${NC}"
+    echo -e "${BLUE}│${NC}"
+    echo -e "${BLUE}│${NC}  ${CYAN}${add_label}${NC}${YELLOW}(Ctrl+A)${NC}"
+    if [ "$total" -gt 0 ]; then
+      echo -e "${BLUE}│${NC}  ${RED}${rem_label}${NC}${YELLOW}(Ctrl+R)${NC}"
     fi
 
     if [ "$total" -gt 0 ]; then
-      echo -e "${RED}[ERR] Invalid. Enter a number between 1 and $total (or press Enter for default), or 0 to add new${NC}"
+      echo -e "${BLUE}│${NC}"
+      for ((i = 0; i < total; i++)); do
+        local email="${accounts[$i]}"
+        local status="${statuses[$i]}"
+        local current_marker=""
+
+        if [ "$i" -eq "$current" ]; then
+          current_marker=" ${YELLOW}(current)${NC}"
+        fi
+
+        local idx_padded=$((i + 1))
+        if [ "$idx_padded" -lt 10 ]; then
+          idx_padded=" $idx_padded"
+        fi
+
+        local email_padded
+        printf -v email_padded "%-${max_email_len}s" "$email"
+
+        echo -e "${BLUE}│${NC}  ${MAGENTA}${idx_padded}${NC}  ${email_padded}  ${status}${current_marker}"
+      done
     else
-      echo -e "${RED}[ERR] Invalid. Enter 0 to add a new account${NC}"
+      echo -e "${BLUE}│${NC}"
+      echo -e "${BLUE}│${NC}  ${YELLOW}(No accounts configured yet)${NC}"
     fi
+
+    echo -e "${BLUE}│${NC}"
+    echo -e "${BLUE}└──────────────────────────────────────────────────────────────────┘${NC}"
+    echo ""
+
+    # Get user choice
+    local choice=""
+    local refresh_menu=0
+    while true; do
+      if [ "$total" -gt 0 ]; then
+        read_selector_input "Select account (1-$total, Current [$((current + 1))]): " choice
+      else
+        read_selector_input "Ctrl+A to add new account: " choice
+      fi
+
+      if [ "$choice" = "__EOF__" ]; then
+        return 0
+      fi
+
+      # Pressing Enter defaults to current account
+      if [ -z "$choice" ] && [ "$total" -gt 0 ]; then
+        choice=$((current + 1))
+        break
+      fi
+
+      # Check for add account option (Ctrl+A, 0, +, a, add)
+      if [ "$choice" = "__CTRL_A__" ] || [ "$choice" = "0" ] || [ "$choice" = "+" ] || [ "$choice" = "a" ] || [ "$choice" = "add" ]; then
+        echo ""
+        local new_email=""
+        IFS= read -r -p "Enter email address for new account (Enter to cancel): " new_email || true
+        if [ -n "$new_email" ]; then
+          add_account_auth "$new_email"
+          return $?
+        else
+          echo -e "${YELLOW}Cancelled.${NC}"
+          continue
+        fi
+      fi
+
+      # Check for remove account option (Ctrl+R, -, r, rm, remove)
+      if [ "$choice" = "__CTRL_R__" ] || [ "$choice" = "-" ] || [ "$choice" = "r" ] || [ "$choice" = "rm" ] || [ "$choice" = "remove" ]; then
+        if [ "$total" -eq 0 ]; then
+          echo -e "${RED}[ERR] No accounts configured to remove${NC}"
+          continue
+        fi
+        echo ""
+        local remove_target=""
+        IFS= read -r -p "Enter account index (1-$total) or email to remove (Enter to cancel): " remove_target || true
+        if [ -n "$remove_target" ]; then
+          if remove_account "$remove_target"; then
+            refresh_menu=1
+            break
+          fi
+        else
+          echo -e "${YELLOW}Cancelled.${NC}"
+        fi
+        continue
+      fi
+
+      if [ "$total" -gt 0 ] && [[ "$choice" =~ ^[0-9]+$ ]] && [ "$choice" -ge 1 ] && [ "$choice" -le "$total" ]; then
+        break
+      fi
+
+      if [ "$total" -gt 0 ]; then
+        echo -e "${RED}[ERR] Invalid. Enter 1-$total (Enter for current), Ctrl+A to add, or Ctrl+R to remove${NC}"
+      else
+        echo -e "${RED}[ERR] Invalid. Press Ctrl+A to add a new account${NC}"
+      fi
+    done
+
+    if [ "$refresh_menu" -eq 1 ]; then
+      continue
+    fi
+
+    local selected=$((choice - 1))
+
+    # Validate token exists
+    local selected_email="${accounts[$selected]}"
+    local selected_token=$(jq -r --argjson idx "$selected" '.accounts[$idx].token_file // ""' "$ACCOUNTS_FILE")
+
+    if [ ! -f "$selected_token" ]; then
+      echo -e "${RED}[ERR] Account not authenticated: ${CYAN}$selected_email${NC}"
+      echo ""
+      echo "Authenticate account:"
+      echo -e "  ${GREEN}agymod --auth $((selected + 1))${NC}"
+      return 1
+    fi
+
+    local actual_email
+    actual_email=$(get_token_email "$selected_token" || true)
+    if [ -n "$actual_email" ] && [ "$actual_email" != "$selected_email" ]; then
+      echo -e "${RED}[ERR] Token mismatch for account: ${CYAN}$selected_email${NC}"
+      echo -e "Token actually belongs to: ${YELLOW}$actual_email${NC}"
+      echo ""
+      echo "Please re-authenticate account:"
+      echo -e "  ${GREEN}agymod --auth $((selected + 1))${NC}"
+      return 1
+    fi
+
+    # Switch to selected account
+    jq --argjson sel "$selected" '.current_account = $sel' "$STATE_FILE" > "${STATE_FILE}.tmp"
+    mv "${STATE_FILE}.tmp" "$STATE_FILE"
+    apply_account_token "$selected_token"
+
+    log "Selected account $selected: $selected_email"
+
+    echo ""
+    echo -e "${GREEN}[->] Using account: ${CYAN}$selected_email${NC} ($((selected + 1))/$total)${NC}"
+    echo ""
+
+    # Start agy
+    run_agy
+    return $?
   done
-
-  local selected=$((choice - 1))
-
-  # Validate token exists
-  local selected_email="${accounts[$selected]}"
-  local selected_token="${TOKENS_DIR}/$selected-token.json"
-
-  if [ ! -f "$selected_token" ]; then
-    echo -e "${RED}[ERR] Account not authenticated: ${CYAN}$selected_email${NC}"
-    echo ""
-    echo "Authenticate this account:"
-    echo -e "  ${GREEN}agymod --auth $((selected + 1))${NC}"
-    return 1
-  fi
-
-  local actual_email
-  actual_email=$(get_token_email "$selected_token" || true)
-  if [ -n "$actual_email" ] && [ "$actual_email" != "$selected_email" ]; then
-    echo -e "${RED}[ERR] Token mismatch for account: ${CYAN}$selected_email${NC}"
-    echo -e "Token actually belongs to: ${YELLOW}$actual_email${NC}"
-    echo ""
-    echo "Please re-authenticate this account:"
-    echo -e "  ${GREEN}agymod --auth $((selected + 1))${NC}"
-    return 1
-  fi
-
-  # Switch to selected account
-  jq --argjson sel "$selected" '.current_account = $sel' "$STATE_FILE" > "${STATE_FILE}.tmp"
-  mv "${STATE_FILE}.tmp" "$STATE_FILE"
-  apply_account_token "$selected_token"
-
-  log "Selected account $selected: $selected_email"
-
-  echo ""
-  echo -e "${GREEN}[->] Using account: ${CYAN}$selected_email${NC} ($((selected + 1))/$total)${NC}"
-  echo ""
-
-  # Start agy
-  run_agy
 }
 
 # Switch to account (1-based index)
@@ -873,7 +993,7 @@ rotate_account() {
     apply_account_token "$next_token"
   fi
 
-  log "Rotated to account $next (total rotations: $((rotations + 1)))"
+  log "Rotated to account $next (Total rotations: $((rotations + 1)))"
 }
 
 # Get current account info
@@ -983,11 +1103,11 @@ run_agy() {
 
           echo ""
           echo -e "${RED}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
-          echo -e "${RED}! QUOTA REACHED - AUTO-ROTATED${NC}"
+          echo -e "${RED}[!] ACCOUNT-AUTH-ROTATED${NC}"
           echo -e "${RED}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
           echo ""
           echo -e "Previous account: ${MAGENTA}$email${NC}"
-          echo -e "New account:      ${GREEN}$next_email${NC} ($((next + 1))/$total)"
+          echo -e "Current account:      ${GREEN}$next_email${NC} ($((next + 1))/$total)"
           echo ""
 
           # Continue loop to auto-launch with next account
@@ -1017,9 +1137,9 @@ show_status() {
   fi
   local rotations=$(jq -r '.rotations // 0' "$STATE_FILE")
 
-  echo -e "${BLUE}═══════════════════════════════════════════════════════════${NC}"
-  echo -e "${BLUE}  agymod Status${NC}"
-  echo -e "${BLUE}═══════════════════════════════════════════════════════════${NC}"
+  echo -e "${BLUE}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
+  echo -e "${BLUE}  agymod status${NC}"
+  echo -e "${BLUE}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
   echo ""
   echo -e "Total accounts: ${CYAN}$total${NC}"
   echo -e "Current account: ${CYAN}$((current + 1))${NC}"
@@ -1032,7 +1152,7 @@ show_status() {
 
   echo ""
   echo "Log: $LOG_FILE"
-  echo -e "${BLUE}═══════════════════════════════════════════════════════════${NC}"
+  echo -e "${BLUE}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
 }
 
 # Show help
@@ -1040,7 +1160,7 @@ show_help() {
   cat << 'EOF'
 
 ╔═══════════════════════════════════════════════════════════════════════════╗
-║                    agymod - AGY Multi-Account Proxy                       ║
+║                 Antigravity CLI - Multi Account Manager                   ║
 ╚═══════════════════════════════════════════════════════════════════════════╝
 
 Usage: agymod [COMMAND]
@@ -1049,7 +1169,6 @@ SETUP:
   --add-account-auth <email>    Add account and authenticate (one command)
   --add-account <email>         Add account only (authenticate later)
   --auth <index>                Authenticate existing account (1-based index)
-  --switch <index>              Switch to account (1-based index)
   --remove-account <email|idx>  Remove account by email or index (1-based)
   --<email>                     Quick switch to account by email
   --reset                       Reset all accounts and state
@@ -1061,7 +1180,6 @@ USAGE:
 
 INFO:
   --status                      Show current status
-  --list                        List configured accounts
   --logs                        View activity logs
 
 EXAMPLES:
@@ -1073,9 +1191,6 @@ EXAMPLES:
   # Use it
   $ agymod                # Interactive session (auto-rotates on quota)
   $ agymod "solve ctf"    # Single prompt
-
-  # Manual switch by index (1-based)
-  $ agymod --switch 1                    # Switch to account 1
 
   # Quick switch by email
   $ agymod --your-email-2@gmail.com      # Switch to account by email
@@ -1121,9 +1236,6 @@ main() {
     --auth)
       auth_account "$2"
       ;;
-    --switch)
-      switch_account "$2"
-      ;;
     --remove-account)
       remove_account "$2"
       ;;
@@ -1143,9 +1255,6 @@ main() {
       ;;
     --status)
       show_status
-      ;;
-    --list)
-      list_accounts
       ;;
     --logs)
       tail -f "$LOG_FILE"

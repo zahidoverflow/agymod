@@ -6,7 +6,7 @@
 [![Bash](https://img.shields.io/badge/Shell_Script-121011?logo=gnu-bash&logoColor=white)](https://www.gnu.org/software/bash/)
 [![GitHub](https://img.shields.io/badge/github-%23121011.svg?logo=github&logoColor=white)](https://github.com/zahidoverflow/agymod)
 
-**agymod** is a lightweight, open-source account manager for Antigravity CLI (`agy`) that automatically rotates between multiple Google accounts when quota limits are reached. Work uninterrupted through API rate limits with seamless, cryptographically verified account switching.
+**agymod** is a lightweight, open-source account manager for Antigravity CLI (`agy`) that automatically rotates between multiple Google accounts when quota limits are reached. Work uninterrupted through API rate limits with seamless, identity-verified account switching.
 
 ## 📸 Preview
 
@@ -30,9 +30,9 @@ Antigravity CLI (`agy`) enforces a **5-hour rolling quota and a weekly quota per
 
 **agymod** provides:
 - ✅ Automatic account rotation & instant re-launch on quota
-- ✅ Interactive account selector (`agymod --accounts`)
+- ✅ Interactive account selector (`agymod --accounts` with `Ctrl+A` add & `Ctrl+R` remove)
 - ✅ One-command account addition, authentication, and removal
-- ✅ Cryptographic token verification (`id_token_email` & JWT `id_token` validation)
+- ✅ Token identity verification (`id_token_email` & JWT `id_token` email claim matching)
 - ✅ Authoritative OS Keyring isolation & synchronization
 - ✅ Local-only token storage with strict `0600`/`0700` permissions
 
@@ -103,7 +103,7 @@ Did you hit quota? (Y/n)
 ### Account Management
 
 ```bash
-# Interactive account selector menu (select account or press 0 to add new)
+# Interactive account selector menu (select account, Ctrl+A to add, Ctrl+R to remove)
 agymod --accounts
 
 # Add and authenticate account (one command)
@@ -115,17 +115,11 @@ agymod --add-account email@gmail.com
 # Authenticate existing account (1-based index)
 agymod --auth 1
 
-# Switch to specific account by index (1-based)
-agymod --switch 1
-
 # Quick switch by email
 agymod --your-email@gmail.com
 
 # Remove account by email or index (auto-reindexes remaining tokens)
 agymod --remove-account email@gmail.com
-
-# List all configured accounts
-agymod --list
 
 # Full status overview
 agymod --status
@@ -316,10 +310,11 @@ This changes rotation from `[Account 1 → Account 2 → Account 3]` to `[Accoun
 - ✅ **Local Storage**: Tokens stored only in `~/.agymod/`
 - ✅ **No Cloud Upload**: Your tokens never leave your machine
 - ✅ **No Credential Logging**: OAuth tokens and secrets are never written to logs or process arguments (`ps aux`)
-- ✅ **Cryptographic Identity Verification**: Validates `id_token_email` / JWT `id_token` claims before saving or loading any token to prevent cross-account contamination
+- ✅ **Token Identity Verification**: Validates `id_token_email` / JWT `id_token` email claims before saving or loading any token to prevent cross-account contamination
 - ✅ **OS Keyring Isolation**: Isolates `agy` sessions from desktop keyring overwrite while keeping file and keyring tokens synchronized
 - ✅ **Strict Permission Enforcement**: Enforces `umask 077`, `0700` on `~/.agymod` and `~/.gemini/antigravity-cli`, and `0600` on all token, state, and log files
 - ✅ **Parameterized JSON Handling**: Uses parameterized `jq` `--arg` / `--argjson` bindings and strict email validation to prevent command or filter injection
+- ⚠️ **Auto-Approval Flag**: `agymod` invokes `agy` with `--dangerously-skip-permissions` by default for uninterrupted workflows; only run it in trusted workspaces
 
 ---
 

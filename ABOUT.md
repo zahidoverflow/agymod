@@ -31,7 +31,7 @@ You inevitably hit the quota wall. Without `agymod`, you have to:
 With **agymod**, you:
 
 1. ✅ Add multiple Google accounts (`agymod --add-account-auth email@gmail.com`)
-2. ✅ Select or add accounts anytime via the interactive menu (`agymod --accounts`)
+2. ✅ Select, add (`Ctrl+A`), or remove (`Ctrl+R`) accounts anytime via the interactive menu (`agymod --accounts`)
 3. ✅ Work normally with `agymod`
 4. ✅ When quota is hit, press `Enter` (or `y`) at `Did you hit quota? (Y/n)`
 5. ✅ Automatically rotates and launches the next verified account immediately
@@ -43,7 +43,7 @@ With **agymod**, you:
 `agymod` stores each account's OAuth token separately in `~/.agymod/tokens/` and **swaps them authoritatively** when:
 - You confirm quota exhaustion (`Did you hit quota? (Y/n)`)
 - You select an account from `agymod --accounts`
-- You switch via index (`agymod --switch <n>`) or email (`agymod --email@gmail.com`)
+- You switch directly by email (`agymod --email@gmail.com`)
 
 Each token is verified against its expected account email (`.id_token_email` / JWT `.id_token` claim) and isolated from OS Keyring cross-contamination.
 
@@ -83,7 +83,7 @@ agymod --remove-account old-account@gmail.com
 |---------|---------|
 | 🔐 **Secure Isolated Storage** | Each account's OAuth token is stored in `~/.agymod/tokens/` with `0600` permissions |
 | 🛡️ **Token Identity Verification** | Verifies `id_token_email` and JWT `id_token` claims to prevent account mismatches |
-| 🧭 **Interactive Account Selector** | Clean numbered menu (`agymod --accounts`) to switch or add accounts |
+| 🧭 **Interactive Account Selector** | Clean aligned menu (`agymod --accounts`) with `Ctrl+A` add & `Ctrl+R` remove |
 | 🔄 **Instant Auto-Rotation** | Rotates to the next ready account and re-launches `agy` automatically |
 | 🧹 **Clean Account Removal** | `agymod --remove-account <email\|idx>` deletes the token and re-indexes remaining accounts |
 | ⚡ **Userspace Ready** | Runs 100% in userspace (`~/.local/bin`) without requiring `sudo` or `su` |
