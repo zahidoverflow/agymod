@@ -50,23 +50,27 @@ Antigravity CLI (`agy`) enforces a **5-hour rolling quota and a weekly quota per
 
 ### Installation
 
-**Userspace Installation (Recommended — No `sudo` required):**
+**One-Liner Userspace Install (Recommended — No `sudo` required):**
 ```bash
-mkdir -p ~/.local/bin
-curl -fsSL https://raw.githubusercontent.com/zahidoverflow/agymod/main/agymod -o ~/.local/bin/agymod && chmod +x ~/.local/bin/agymod
+curl -fsSL https://raw.githubusercontent.com/zahidoverflow/agymod/main/install.sh | bash
 ```
 
 <details>
-<summary><strong>Alternative Installation Methods (Global <code>sudo</code> &amp; Manual Git Clone)</strong></summary>
+<summary><strong>Alternative Installation Methods (Direct Download, Global <code>sudo</code> &amp; Manual Git Clone)</strong></summary>
 
 <br>
 
-**Global Installation (Requires `sudo`):**
+**Direct Userspace One-Liner (without `install.sh`):**
 ```bash
-sudo bash -c 'curl -fsSL https://raw.githubusercontent.com/zahidoverflow/agymod/main/agymod -o /usr/local/bin/agymod && chmod +x /usr/local/bin/agymod'
+mkdir -p ~/.local/bin && curl -fsSL --proto '=https' --tlsv1.2 https://raw.githubusercontent.com/zahidoverflow/agymod/main/agymod -o ~/.local/bin/agymod && chmod +x ~/.local/bin/agymod
 ```
 
-**Manual Userspace Setup:**
+**Global Installation (Requires `sudo`):**
+```bash
+sudo curl -fsSL --proto '=https' --tlsv1.2 https://raw.githubusercontent.com/zahidoverflow/agymod/main/agymod -o /usr/local/bin/agymod && sudo chmod +x /usr/local/bin/agymod
+```
+
+**Manual Git Clone:**
 ```bash
 git clone https://github.com/zahidoverflow/agymod.git
 cd agymod
