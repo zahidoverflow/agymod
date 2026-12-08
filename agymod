@@ -1,7 +1,7 @@
 #!/bin/bash
-# agymod - Multi-account Antigravity CLI proxy with automatic quota rotation
-# Manages multiple agy accounts and auto-switches when quota is reached
-# Usage: agymod [commands]
+# agymod
+# Antigravity CLI (agy) Multi account manager with account auto-switches when quota is reached.
+# Usage: agymod --help
 
 set -e
 umask 077
@@ -237,7 +237,7 @@ get_account_index_by_email() {
     return 1
   fi
 
-  for i in $(seq 0 $((total - 1))); do
+  for ((i = 0; i < total; i++)); do
     local acc_email=$(jq -r --argjson i "$i" '.accounts[$i].email // ""' "$ACCOUNTS_FILE")
     if [ "$acc_email" = "$email" ]; then
       echo "$i"
@@ -540,7 +540,7 @@ list_accounts() {
     current=0
   fi
 
-  for i in $(seq 0 $((total - 1))); do
+  for ((i = 0; i < total; i++)); do
     local email=$(jq -r --argjson i "$i" '.accounts[$i].email // ""' "$ACCOUNTS_FILE")
     local token_file=$(jq -r --argjson i "$i" '.accounts[$i].token_file // ""' "$ACCOUNTS_FILE")
     local marker=" "

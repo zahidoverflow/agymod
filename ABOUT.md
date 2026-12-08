@@ -2,7 +2,7 @@
 
 ## What is agymod?
 
-**agymod** is a multi-account manager and proxy for **Antigravity CLI (`agy`)** that automatically rotates between multiple Google accounts when quota limits are reached.
+**agymod** is a multi-account manager for **Antigravity CLI (`agy`)** that automatically rotates between multiple Google accounts when quota limits are reached.
 
 Stop manually logging out and logging back in. Stop dealing with desktop keyring conflicts or browser OAuth loops. `agymod` handles multi-account isolation and rotation seamlessly.
 
