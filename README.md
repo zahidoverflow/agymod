@@ -12,23 +12,11 @@
 
 ## 📸 Preview
 
-<details>
-<summary><strong>Interactive Account Selector (<code>agymod --accounts</code>)</strong></summary>
-
-<br>
-
+### Interactive Account Selector (`agymod --accounts`)
 ![Interactive Account Selector](assets/interactive_selector.png)
 
-</details>
-
-<details>
-<summary><strong>Quota &amp; Model Status Monitor</strong></summary>
-
-<br>
-
+### Quota & Model Status Monitor
 ![Quota Status Monitor](assets/quota_status.png)
-
-</details>
 
 ---
 
