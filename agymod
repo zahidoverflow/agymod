@@ -751,7 +751,7 @@ interactive_account_selector() {
     local refresh_menu=0
     while true; do
       if [ "$total" -gt 0 ]; then
-        read_selector_input "Select account (1-$total, Current [$((current + 1))]): " choice
+        read_selector_input "Select account index 1-$total [Current $((current + 1))]: " choice
       else
         read_selector_input "Ctrl+A to add new account: " choice
       fi
@@ -848,7 +848,7 @@ interactive_account_selector() {
     log "Selected account $selected: $selected_email"
 
     echo ""
-    echo -e "${GREEN}[->] Using account: ${CYAN}$selected_email${NC} ($((selected + 1))/$total)${NC}"
+    echo -e "${GREEN}[!] Using account: ${CYAN}$selected_email${NC} ($((selected + 1))/$total)${NC}"
     echo ""
 
     # Start agy
@@ -918,16 +918,16 @@ rotate_account() {
     exit 1
   fi
 
-  local current=$(jq -r '.current_account // 0' "$STATE_FILE")
-  local next
+  local current=$(jq -r '.current_account // 0' "$STATE_FILE" 2>/dev/null || echo 0)
+  local next=-1
   local seq_len=$(jq '.order | length // 0' "$SEQUENCE_FILE" 2>/dev/null || echo 0)
 
   if [ "$seq_len" -gt 0 ]; then
     # Custom sequence configured in sequence.json
     local current_pos=-1
-    for i in $(seq 0 $((seq_len - 1))); do
-      local seq_idx=$(jq -r --argjson i "$i" '.order[$i]' "$SEQUENCE_FILE")
-      if [ "$seq_idx" -eq "$current" ]; then
+    for ((i = 0; i < seq_len; i++)); do
+      local seq_idx=$(jq -r --argjson i "$i" '.order[$i] // ""' "$SEQUENCE_FILE" 2>/dev/null || true)
+      if [[ "$seq_idx" =~ ^[0-9]+$ ]] && [ "$seq_idx" -eq "$current" ]; then
         current_pos=$i
         break
       fi
@@ -940,7 +940,10 @@ rotate_account() {
     fi
     for ((step = 0; step < seq_len; step++)); do
       local pos=$(( (start_pos + step) % seq_len ))
-      local cand=$(jq -r --argjson p "$pos" '.order[$p]' "$SEQUENCE_FILE")
+      local cand=$(jq -r --argjson p "$pos" '.order[$p] // ""' "$SEQUENCE_FILE" 2>/dev/null || true)
+      if ! [[ "$cand" =~ ^[0-9]+$ ]] || [ "$cand" -lt 0 ] || [ "$cand" -ge "$total" ] || [ "$cand" -eq "$current" ]; then
+        continue
+      fi
       local cand_email=$(jq -r --argjson c "$cand" '.accounts[$c].email // ""' "$ACCOUNTS_FILE")
       local cand_token=$(jq -r --argjson c "$cand" '.accounts[$c].token_file // ""' "$ACCOUNTS_FILE")
       if [ -f "$cand_token" ]; then
@@ -955,13 +958,11 @@ rotate_account() {
 
     if [ "$found" -ge 0 ]; then
       next=$found
-    else
-      next=$(jq -r --argjson np "$start_pos" '.order[$np]' "$SEQUENCE_FILE")
     fi
   else
-    # Default rotation - prioritize next authenticated and ready account
+    # Default rotation - prioritize next authenticated and ready account (excluding current)
     local found=-1
-    for ((step = 1; step <= total; step++)); do
+    for ((step = 1; step < total; step++)); do
       local cand=$(( (current + step) % total ))
       local cand_email=$(jq -r --argjson c "$cand" '.accounts[$c].email // ""' "$ACCOUNTS_FILE")
       local cand_token=$(jq -r --argjson c "$cand" '.accounts[$c].token_file // ""' "$ACCOUNTS_FILE")
@@ -977,12 +978,16 @@ rotate_account() {
 
     if [ "$found" -ge 0 ]; then
       next=$found
-    else
-      next=$(( (current + 1) % total ))
     fi
   fi
 
-  local rotations=$(jq -r '.rotations // 0' "$STATE_FILE")
+  if [ "$next" -lt 0 ]; then
+    echo -e "${RED}[ERR] No other authenticated account available to rotate to.${NC}"
+    echo -e "Authenticate or add accounts via ${GREEN}agymod --accounts${NC}"
+    return 1
+  fi
+
+  local rotations=$(jq -r '.rotations // 0' "$STATE_FILE" 2>/dev/null || echo 0)
 
   jq --argjson nxt "$next" --argjson rot "$((rotations + 1))" '.current_account = $nxt | .rotations = $rot' "$STATE_FILE" > "${STATE_FILE}.tmp"
   mv "${STATE_FILE}.tmp" "$STATE_FILE"
@@ -1077,6 +1082,7 @@ run_agy() {
         if [ "$live_email" = "$email" ]; then
           cp "$AGY_AUTH_FILE" "$token_file"
           chmod 600 "$token_file" 2>/dev/null || true
+          set_keyring_token "$token_file"
         elif [ -n "$live_email" ]; then
           log "Warning: Live token email ($live_email) did not match expected account ($email). Refusing to overwrite token."
         fi
@@ -1092,12 +1098,18 @@ run_agy() {
       # After agy exits, ask about quota (Enter = yes)
       echo ""
       echo -e "${YELLOW}Did you hit quota? (Y/n)${NC}"
-      read -p "> " hit_quota
+      local hit_quota=""
+      if ! IFS= read -r -p "> " hit_quota; then
+        echo ""
+        break
+      fi
 
       # Default to y if Enter pressed (empty input)
       if [ -z "$hit_quota" ] || [[ "$hit_quota" =~ ^[Yy] ]]; then
         if [ "$total" -gt 1 ]; then
-          rotate_account
+          if ! rotate_account; then
+            break
+          fi
           local next=$(jq -r '.current_account' "$STATE_FILE")
           local next_email=$(jq -r --argjson nxt "$next" '.accounts[$nxt].email' "$ACCOUNTS_FILE")
 
@@ -1107,7 +1119,7 @@ run_agy() {
           echo -e "${RED}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
           echo ""
           echo -e "Previous account: ${MAGENTA}$email${NC}"
-          echo -e "Current account:      ${GREEN}$next_email${NC} ($((next + 1))/$total)"
+          echo -e "Current account:  ${GREEN}$next_email${NC} ($((next + 1))/$total)"
           echo ""
 
           # Continue loop to auto-launch with next account
@@ -1121,9 +1133,10 @@ run_agy() {
       fi
     else
       # Non-interactive mode with prompt
-      exec_agy --dangerously-skip-permissions "${agy_args[@]}"
+      local agy_rc=0
+      exec_agy --dangerously-skip-permissions "${agy_args[@]}" || agy_rc=$?
       sync_live_token
-      break
+      return "$agy_rc"
     fi
   done
 }
@@ -1243,6 +1256,12 @@ main() {
       interactive_account_selector
       ;;
     --reset)
+      local confirm_reset=""
+      IFS= read -r -p "Reset all agymod accounts, tokens, and state? (y/N): " confirm_reset || true
+      if [[ ! "$confirm_reset" =~ ^[Yy]$ ]]; then
+        echo -e "${YELLOW}Cancelled.${NC}"
+        exit 0
+      fi
       log "Resetting all state..."
       clear_active_token
       rm -rf "$PROXY_DIR"
@@ -1257,6 +1276,8 @@ main() {
       show_status
       ;;
     --logs)
+      touch "$LOG_FILE" 2>/dev/null || true
+      chmod 600 "$LOG_FILE" 2>/dev/null || true
       tail -f "$LOG_FILE"
       ;;
     --help|-h)
