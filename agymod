@@ -14,6 +14,7 @@ SEQUENCE_FILE="${PROXY_DIR}/sequence.json"
 TOKENS_DIR="${PROXY_DIR}/tokens"
 LOG_FILE="${PROXY_DIR}/agymod.log"
 AGY_AUTH_FILE="${HOME}/.gemini/antigravity-cli/antigravity-oauth-token"
+AGY_UNIFIED_AUTH_FILE="${HOME}/.gemini/antigravity-cli/antigravity-oauth-token-unified"
 
 # Colors
 RED='\033[0;31m'
@@ -78,34 +79,54 @@ check_deps() {
   fi
 }
 
+# Check whether a token file uses the agy 1.5.31+ unified token schema
+is_unified_token() {
+  local token_path="$1"
+  [ -f "$token_path" ] && [ "$(jq -r '.unified // false' "$token_path" 2>/dev/null || echo false)" = "true" ]
+}
+
 # OS Keyring Support (Secret Service / GNOME Keyring / KWallet)
 has_keyring() {
   command -v secret-tool >/dev/null 2>&1
 }
 
-# Get current token from OS Keyring (if available)
+# Get current legacy token from OS Keyring (if available)
 get_keyring_token() {
   if has_keyring; then
     secret-tool lookup service gemini username antigravity 2>/dev/null || true
   fi
 }
 
-# Store token into OS Keyring (if available)
+# Get current unified token from OS Keyring (if available)
+get_keyring_unified_token() {
+  if has_keyring; then
+    secret-tool lookup service gemini username antigravity-unified 2>/dev/null || true
+  fi
+}
+
+# Store token into OS Keyring (if available), clearing the opposite schema slot to avoid stale overrides
 set_keyring_token() {
   local token_path="$1"
   if has_keyring && [ -f "$token_path" ]; then
-    secret-tool store --label="Password for 'antigravity' on 'gemini'" service gemini username antigravity < "$token_path" 2>/dev/null || true
+    if is_unified_token "$token_path"; then
+      secret-tool clear service gemini username antigravity 2>/dev/null || true
+      secret-tool store --label="Password for 'antigravity-unified' on 'gemini'" service gemini username antigravity-unified < "$token_path" 2>/dev/null || true
+    else
+      secret-tool clear service gemini username antigravity-unified 2>/dev/null || true
+      secret-tool store --label="Password for 'antigravity' on 'gemini'" service gemini username antigravity < "$token_path" 2>/dev/null || true
+    fi
   fi
 }
 
-# Clear token from OS Keyring (if available)
+# Clear BOTH legacy and unified tokens from OS Keyring (if available)
 clear_keyring_token() {
   if has_keyring; then
     secret-tool clear service gemini username antigravity 2>/dev/null || true
+    secret-tool clear service gemini username antigravity-unified 2>/dev/null || true
   fi
 }
 
-# Apply account token to BOTH file storage and OS Keyring
+# Apply account token to BOTH file storage and OS Keyring (supports legacy & agy 1.5.31+ unified tokens)
 apply_account_token() {
   local token_path="$1"
   if [ ! -f "$token_path" ]; then
@@ -126,14 +147,21 @@ apply_account_token() {
   auth_dir="$(dirname "$AGY_AUTH_FILE")"
   mkdir -p "$auth_dir"
   chmod 700 "$auth_dir" 2>/dev/null || true
-  cp "$token_path" "$AGY_AUTH_FILE"
-  chmod 600 "$AGY_AUTH_FILE" 2>/dev/null || true
+  if is_unified_token "$token_path"; then
+    rm -f "$AGY_AUTH_FILE"
+    cp "$token_path" "$AGY_UNIFIED_AUTH_FILE"
+    chmod 600 "$AGY_UNIFIED_AUTH_FILE" 2>/dev/null || true
+  else
+    rm -f "$AGY_UNIFIED_AUTH_FILE"
+    cp "$token_path" "$AGY_AUTH_FILE"
+    chmod 600 "$AGY_AUTH_FILE" 2>/dev/null || true
+  fi
   set_keyring_token "$token_path"
 }
 
 # Clear active tokens from BOTH file storage and OS Keyring
 clear_active_token() {
-  rm -f "$AGY_AUTH_FILE"
+  rm -f "$AGY_AUTH_FILE" "$AGY_UNIFIED_AUTH_FILE"
   clear_keyring_token
 }
 
@@ -323,15 +351,21 @@ auth_account() {
   echo -e "${YELLOW}3. After login, close agy with ${CYAN}Ctrl+D Ctrl+D${NC} or ${CYAN}Ctrl+C${NC}"
   echo ""
 
-  # Force fresh OAuth by temporarily moving auth file AND clearing OS keyring
+  # Force fresh OAuth by temporarily moving auth files (legacy & unified) AND clearing OS keyring
   local backup_file="${AGY_AUTH_FILE}.backup"
+  local backup_unified_file="${AGY_UNIFIED_AUTH_FILE}.backup"
   if [ -f "$AGY_AUTH_FILE" ]; then
     mv "$AGY_AUTH_FILE" "$backup_file"
   fi
+  if [ -f "$AGY_UNIFIED_AUTH_FILE" ]; then
+    mv "$AGY_UNIFIED_AUTH_FILE" "$backup_unified_file"
+  fi
 
   local backup_keyring=""
+  local backup_keyring_unified=""
   if has_keyring; then
     backup_keyring=$(get_keyring_token)
+    backup_keyring_unified=$(get_keyring_unified_token)
     clear_keyring_token
   fi
 
@@ -339,24 +373,36 @@ auth_account() {
     if [ -f "$backup_file" ]; then
       mv "$backup_file" "$AGY_AUTH_FILE"
     fi
+    if [ -f "$backup_unified_file" ]; then
+      mv "$backup_unified_file" "$AGY_UNIFIED_AUTH_FILE"
+    fi
     if [ -n "$backup_keyring" ]; then
       local tmp_bk="${PROXY_DIR}/.keyring_restore.tmp"
       printf '%s\n' "$backup_keyring" > "$tmp_bk"
       chmod 600 "$tmp_bk" 2>/dev/null || true
-      set_keyring_token "$tmp_bk"
+      secret-tool store --label="Password for 'antigravity' on 'gemini'" service gemini username antigravity < "$tmp_bk" 2>/dev/null || true
       rm -f "$tmp_bk"
+    fi
+    if [ -n "$backup_keyring_unified" ]; then
+      local tmp_bk_u="${PROXY_DIR}/.keyring_unified_restore.tmp"
+      printf '%s\n' "$backup_keyring_unified" > "$tmp_bk_u"
+      chmod 600 "$tmp_bk_u" 2>/dev/null || true
+      secret-tool store --label="Password for 'antigravity-unified' on 'gemini'" service gemini username antigravity-unified < "$tmp_bk_u" 2>/dev/null || true
+      rm -f "$tmp_bk_u"
     fi
   }
 
-  # Run agy to get the token (will prompt for fresh OAuth because both file and keyring are clear)
-  trap 'if [ ! -s "$AGY_AUTH_FILE" ]; then restore_auth_backups; fi; trap - INT TERM; exit 130' TERM
-  trap 'if [ ! -s "$AGY_AUTH_FILE" ]; then restore_auth_backups; trap - INT TERM; exit 130; fi' INT
+  # Run agy to get the token (will prompt for fresh OAuth because both files and keyring are clear)
+  trap 'if [ ! -s "$AGY_UNIFIED_AUTH_FILE" ] && [ ! -s "$AGY_AUTH_FILE" ]; then restore_auth_backups; fi; trap - INT TERM; exit 130' TERM
+  trap 'if [ ! -s "$AGY_UNIFIED_AUTH_FILE" ] && [ ! -s "$AGY_AUTH_FILE" ]; then restore_auth_backups; trap - INT TERM; exit 130; fi' INT
   exec_agy --dangerously-skip-permissions || true
   trap - INT TERM
 
-  # Check if a new token was saved to file
+  # Check if a new token was saved to file (prefer agy 1.5.31+ unified token file)
   local saved_token=""
-  if [ -f "$AGY_AUTH_FILE" ] && [ -s "$AGY_AUTH_FILE" ]; then
+  if [ -f "$AGY_UNIFIED_AUTH_FILE" ] && [ -s "$AGY_UNIFIED_AUTH_FILE" ]; then
+    saved_token="$AGY_UNIFIED_AUTH_FILE"
+  elif [ -f "$AGY_AUTH_FILE" ] && [ -s "$AGY_AUTH_FILE" ]; then
     saved_token="$AGY_AUTH_FILE"
   fi
 
@@ -371,7 +417,7 @@ auth_account() {
       echo -e "Expected login for:  ${CYAN}$email${NC}"
       echo -e "Actually signed in:  ${YELLOW}$actual_email${NC}"
       echo -e "${RED}Aborting to prevent account cross-contamination.${NC}"
-      rm -f "$AGY_AUTH_FILE"
+      rm -f "$AGY_AUTH_FILE" "$AGY_UNIFIED_AUTH_FILE"
       restore_auth_backups
       exit 1
     fi
@@ -390,8 +436,8 @@ auth_account() {
     exit 1
   fi
 
-  # Clean up backup
-  rm -f "$backup_file"
+  # Clean up backups
+  rm -f "$backup_file" "$backup_unified_file"
 }
 
 # Add and authenticate account in one step
@@ -1074,13 +1120,19 @@ run_agy() {
     echo -e "${BLUE}[agymod]${NC} Using account: ${CYAN}$email${NC} (${YELLOW}$((current + 1))/$total${NC})"
     echo ""
 
-    # Helper to capture any refreshed token after session
+    # Helper to capture any refreshed token after session (supports legacy & agy 1.5.31+ unified tokens)
     sync_live_token() {
-      if [ -f "$AGY_AUTH_FILE" ] && [ -s "$AGY_AUTH_FILE" ]; then
+      local live_token=""
+      if [ -f "$AGY_UNIFIED_AUTH_FILE" ] && [ -s "$AGY_UNIFIED_AUTH_FILE" ]; then
+        live_token="$AGY_UNIFIED_AUTH_FILE"
+      elif [ -f "$AGY_AUTH_FILE" ] && [ -s "$AGY_AUTH_FILE" ]; then
+        live_token="$AGY_AUTH_FILE"
+      fi
+      if [ -n "$live_token" ]; then
         local live_email
-        live_email=$(get_token_email "$AGY_AUTH_FILE" || true)
+        live_email=$(get_token_email "$live_token" || true)
         if [ "$live_email" = "$email" ]; then
-          cp "$AGY_AUTH_FILE" "$token_file"
+          cp "$live_token" "$token_file"
           chmod 600 "$token_file" 2>/dev/null || true
           set_keyring_token "$token_file"
         elif [ -n "$live_email" ]; then
