@@ -208,12 +208,19 @@ get_token_email() {
 mkdir -p "$PROXY_DIR" "$TOKENS_DIR"
 chmod 700 "$PROXY_DIR" "$TOKENS_DIR" 2>/dev/null || true
 
-# Logging
+# Logging (file + stdout)
 log() {
   touch "$LOG_FILE" 2>/dev/null || true
   chmod 600 "$LOG_FILE" 2>/dev/null || true
   echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*" >> "$LOG_FILE"
   echo -e "${BLUE}[agymod]${NC} $*"
+}
+
+# Logging (file only, no stdout clutter)
+log_file() {
+  touch "$LOG_FILE" 2>/dev/null || true
+  chmod 600 "$LOG_FILE" 2>/dev/null || true
+  echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*" >> "$LOG_FILE"
 }
 
 # Initialize state file
@@ -887,18 +894,20 @@ interactive_account_selector() {
     fi
 
     # Switch to selected account
+    local prev_email="${accounts[$current]}"
     jq --argjson sel "$selected" '.current_account = $sel' "$STATE_FILE" > "${STATE_FILE}.tmp"
     mv "${STATE_FILE}.tmp" "$STATE_FILE"
     apply_account_token "$selected_token"
 
-    log "Selected account $selected: $selected_email"
+    log_file "Selected account $selected: $selected_email"
 
+    echo -e "${BLUE}[agymod]${NC} Previous account (${YELLOW}$((current + 1))${NC}): ${MAGENTA}${prev_email}${NC}"
     echo ""
-    echo -e "${GREEN}[!] Using account: ${CYAN}$selected_email${NC} ($((selected + 1))/$total)${NC}"
+    echo -e "${GREEN}[!] Using account (${YELLOW}$((selected + 1))/$total${GREEN}): ${CYAN}$selected_email${NC}"
     echo ""
 
-    # Start agy
-    run_agy
+    # Start agy (suppress duplicate banner on initial launch)
+    AGYMOD_BANNER_SHOWN=1 run_agy
     return $?
   done
 }
@@ -947,12 +956,21 @@ switch_account() {
   fi
 
   # Swap token
+  local prev_idx=$(jq -r '.current_account // 0' "$STATE_FILE" 2>/dev/null || echo 0)
+  if ! [[ "$prev_idx" =~ ^[0-9]+$ ]] || [ "$prev_idx" -lt 0 ] || [ "$prev_idx" -ge "$total" ]; then
+    prev_idx=0
+  fi
+  local prev_email=$(jq -r --argjson p "$prev_idx" '.accounts[$p].email // ""' "$ACCOUNTS_FILE")
+
   apply_account_token "$token_file"
   jq --argjson idx "$index" '.current_account = $idx' "$STATE_FILE" > "${STATE_FILE}.tmp"
   mv "${STATE_FILE}.tmp" "$STATE_FILE"
 
-  log "Switched to account $index: $email"
-  echo -e "${GREEN}[->] Switched to: ${CYAN}$email${NC} (Account $input_idx)"
+  log_file "Switched to account $index: $email"
+  echo -e "${BLUE}[agymod]${NC} Previous account (${YELLOW}$((prev_idx + 1))${NC}): ${MAGENTA}${prev_email}${NC}"
+  echo ""
+  echo -e "${GREEN}[!] Using account (${YELLOW}$input_idx/$total${GREEN}): ${CYAN}$email${NC}"
+  echo ""
 }
 
 # Rotate to next account
@@ -1116,9 +1134,13 @@ run_agy() {
     # Ensure token is loaded in both file and OS keyring
     apply_account_token "$token_file"
 
-    log "Running with account $current: $email"
-    echo -e "${BLUE}[agymod]${NC} Using account: ${CYAN}$email${NC} (${YELLOW}$((current + 1))/$total${NC})"
-    echo ""
+    log_file "Running with account $current: $email"
+    if [ "${AGYMOD_BANNER_SHOWN:-0}" -eq 1 ]; then
+      AGYMOD_BANNER_SHOWN=0
+    else
+      echo -e "${GREEN}[!] Using account (${YELLOW}$((current + 1))/$total${GREEN}): ${CYAN}$email${NC}"
+      echo ""
+    fi
 
     # Helper to capture any refreshed token after session (supports legacy & agy 1.5.31+ unified tokens)
     sync_live_token() {
@@ -1280,7 +1302,7 @@ main() {
     if account_index=$(get_account_index_by_email "$email" 2>/dev/null); then
       switch_account "$((account_index + 1))"
       shift
-      run_agy "$@"
+      AGYMOD_BANNER_SHOWN=1 run_agy "$@"
       return $?
     else
       echo -e "${RED}[ERR] Account not found: ${CYAN}$email${NC}"
