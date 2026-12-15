@@ -1184,8 +1184,6 @@ run_agy() {
           if ! rotate_account; then
             break
           fi
-          local next=$(jq -r '.current_account' "$STATE_FILE")
-          local next_email=$(jq -r --argjson nxt "$next" '.accounts[$nxt].email' "$ACCOUNTS_FILE")
 
           echo ""
           echo -e "${RED}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
@@ -1193,7 +1191,6 @@ run_agy() {
           echo -e "${RED}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
           echo ""
           echo -e "Previous account: ${MAGENTA}$email${NC}"
-          echo -e "Current account:  ${GREEN}$next_email${NC} ($((next + 1))/$total)"
           echo ""
 
           # Continue loop to auto-launch with next account
