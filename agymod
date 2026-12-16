@@ -804,7 +804,7 @@ interactive_account_selector() {
     local refresh_menu=0
     while true; do
       if [ "$total" -gt 0 ]; then
-        read_selector_input "Select account index 1-$total or press enter for [$((current + 1))]: " choice
+        read_selector_input "Select account index or press enter for current [$((current + 1))]: " choice
       else
         read_selector_input "Ctrl+A to add new account: " choice
       fi
@@ -901,9 +901,9 @@ interactive_account_selector() {
 
     log_file "Selected account $selected: $selected_email"
 
-    echo -e "${BLUE}[agymod]${NC} Previous account (${YELLOW}$((current + 1))${NC}): ${MAGENTA}${prev_email}${NC}"
+    echo -e "${YELLOW}[!]${NC} Previous account (${YELLOW}$((current + 1))${NC}): ${MAGENTA}${prev_email}${NC}"
     echo ""
-    echo -e "${GREEN}[!] Using account (${YELLOW}$((selected + 1))/$total${GREEN}): ${CYAN}$selected_email${NC}"
+    echo -e "${GREEN}[agymod]${NC} Using account (${CYAN}$((selected + 1))/$total${NC}): ${GREEN}$selected_email${NC}"
     echo ""
 
     # Start agy (suppress duplicate banner on initial launch)
@@ -967,9 +967,9 @@ switch_account() {
   mv "${STATE_FILE}.tmp" "$STATE_FILE"
 
   log_file "Switched to account $index: $email"
-  echo -e "${BLUE}[agymod]${NC} Previous account (${YELLOW}$((prev_idx + 1))${NC}): ${MAGENTA}${prev_email}${NC}"
+  echo -e "${YELLOW}[!]${NC} Previous account (${YELLOW}$((prev_idx + 1))${NC}): ${MAGENTA}${prev_email}${NC}"
   echo ""
-  echo -e "${GREEN}[!] Using account (${YELLOW}$input_idx/$total${GREEN}): ${CYAN}$email${NC}"
+  echo -e "${GREEN}[agymod]${NC} Using account (${CYAN}$input_idx/$total${NC}): ${GREEN}$email${NC}"
   echo ""
 }
 
@@ -1138,7 +1138,7 @@ run_agy() {
     if [ "${AGYMOD_BANNER_SHOWN:-0}" -eq 1 ]; then
       AGYMOD_BANNER_SHOWN=0
     else
-      echo -e "${GREEN}[!] Using account (${YELLOW}$((current + 1))/$total${GREEN}): ${CYAN}$email${NC}"
+      echo -e "${GREEN}[agymod]${NC} Using account (${CYAN}$((current + 1))/$total${NC}): ${GREEN}$email${NC}"
       echo ""
     fi
 
